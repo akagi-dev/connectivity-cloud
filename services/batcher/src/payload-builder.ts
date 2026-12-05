@@ -20,7 +20,7 @@ import { blake2AsU8a } from '@polkadot/util-crypto';
 import {
   SignedEnvelopeBatchSchema,
   type SignedEnvelope,
-} from '@buf/airalab_connectivity-protocol.bufbuild_es/crypto/v1/envelope_pb.js';
+} from '@buf/robonomics_connectivity-protocol.bufbuild_es/crypto/v1/envelope_pb.js';
 
 /**
  * Error describing a single event that does not fit within

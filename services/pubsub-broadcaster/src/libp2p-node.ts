@@ -24,6 +24,7 @@ import { generateKeyPair, generateKeyPairFromSeed } from '@libp2p/crypto/keys';
 import type { PrivateKey } from '@libp2p/interface';
 import { multiaddr, type Multiaddr } from '@multiformats/multiaddr';
 import type { PubsubBroadcasterConfig } from './config.js';
+import { messageIdFn } from './message-id.js';
 
 const SEED_LENGTH_BYTES = 32;
 
@@ -123,7 +124,10 @@ export async function createLibp2pPubsubClient(
         streamMuxers: [yamux()],
         services: {
           identify: identify(),
-          pubsub: gossipsub({ allowPublishToZeroTopicPeers: true }),
+          pubsub: gossipsub({
+            msgIdFn: messageIdFn,
+            allowPublishToZeroTopicPeers: true,
+          }),
         },
       });
     });

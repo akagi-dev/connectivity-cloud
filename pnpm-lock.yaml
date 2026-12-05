@@ -157,9 +157,9 @@ importers:
 
   packages/core:
     dependencies:
-      '@buf/airalab_connectivity-protocol.bufbuild_es':
-        specifier: 2.16.0-20261001150442-e61ecb9858dc.1
-        version: 2.16.0-20261001150442-e61ecb9858dc.1(@bufbuild/protobuf@2.14.0)
+      '@buf/robonomics_connectivity-protocol.bufbuild_es':
+        specifier: 2.16.0-20261205063505-1c1e965c5df6.1
+        version: 2.16.0-20261205063505-1c1e965c5df6.1(@bufbuild/protobuf@2.14.0)
       '@bufbuild/protobuf':
         specifier: ^2.14.0
         version: 2.14.0
@@ -192,9 +192,9 @@ importers:
 
   services/batcher:
     dependencies:
-      '@buf/airalab_connectivity-protocol.bufbuild_es':
-        specifier: 2.16.0-20261001150442-e61ecb9858dc.1
-        version: 2.16.0-20261001150442-e61ecb9858dc.1(@bufbuild/protobuf@2.14.0)
+      '@buf/robonomics_connectivity-protocol.bufbuild_es':
+        specifier: 2.16.0-20261205063505-1c1e965c5df6.1
+        version: 2.16.0-20261205063505-1c1e965c5df6.1(@bufbuild/protobuf@2.14.0)
       '@platformatic/kafka':
         specifier: ^2.9.0
         version: 2.9.0(supports-color@10.2.2)
@@ -301,9 +301,9 @@ importers:
         specifier: ^10.3.1
         version: 10.3.1
     devDependencies:
-      '@buf/airalab_connectivity-protocol.bufbuild_es':
-        specifier: 2.16.0-20261001150442-e61ecb9858dc.1
-        version: 2.16.0-20261001150442-e61ecb9858dc.1(@bufbuild/protobuf@2.14.0)
+      '@buf/robonomics_connectivity-protocol.bufbuild_es':
+        specifier: 2.16.0-20261205063505-1c1e965c5df6.1
+        version: 2.16.0-20261205063505-1c1e965c5df6.1(@bufbuild/protobuf@2.14.0)
       '@bufbuild/protobuf':
         specifier: ^2.14.0
         version: 2.14.0
@@ -424,9 +424,9 @@ importers:
 
   tools/fake-sensor-cli:
     dependencies:
-      '@buf/airalab_connectivity-protocol.bufbuild_es':
-        specifier: 2.16.0-20261001150442-e61ecb9858dc.1
-        version: 2.16.0-20261001150442-e61ecb9858dc.1(@bufbuild/protobuf@2.14.0)
+      '@buf/robonomics_connectivity-protocol.bufbuild_es':
+        specifier: 2.16.0-20261205063505-1c1e965c5df6.1
+        version: 2.16.0-20261205063505-1c1e965c5df6.1(@bufbuild/protobuf@2.14.0)
       '@bufbuild/protobuf':
         specifier: ^2.14.0
         version: 2.14.0
@@ -449,8 +449,8 @@ importers:
 
 packages:
 
-  '@buf/airalab_connectivity-protocol.bufbuild_es@2.16.0-20261001150442-e61ecb9858dc.1':
-    resolution: {integrity: sha512-Dvnu2zu1KRUL/pzkNf6MWquP5IoO9MYAQwTvKgmrwZO60MVAC/Nt7o8UGd6E+59HG+Ly06v7j/VUyMqEFcKAMQ==}
+  '@buf/robonomics_connectivity-protocol.bufbuild_es@2.16.0-20261205063505-1c1e965c5df6.1':
+    resolution: {integrity: sha512-iDogqTPMFYwGjkoFkXIakNSR388eFczdPGFtZvHOZWhVjpbg++Y8fVyf2g4jlOo33ZkUoFLy42f2x/00AexI2w==}
     peerDependencies:
       '@bufbuild/protobuf': ^2.16.0
 
@@ -522,12 +522,15 @@ packages:
   '@chainsafe/libp2p-gossipsub@14.1.2':
     resolution: {integrity: sha512-HuyB1dO+GwqpbvKhq2TdrsvrtNt19iOWLEfjy2N3ItYY1gA2F67KtCOLmZ1NlEcCbjFDg+qRffQMjgkDwHSFOg==}
     engines: {npm: '>=8.7.0'}
+    deprecated: Replaced by @libp2p/gossipsub
 
   '@chainsafe/libp2p-noise@16.1.5':
     resolution: {integrity: sha512-yac0bknwfuYdXXOAFGVL4fYR0de0p1Uk7W0gIkuxlj8JSqhkHr+kEt3958PfnfmX880QJAIogsh/ZupFjg0uJA==}
+    deprecated: Replaced by @libp2p/noise
 
   '@chainsafe/libp2p-yamux@7.0.4':
     resolution: {integrity: sha512-Qw+EB9ew/9hRCq9V702gkm5xXThFHQ3Bdvh01M+enI1RScriSDWFGod02dwNHUxsYRc743i49sLlHp0edC7hSQ==}
+    deprecated: Replaced by @libp2p/yamux
 
   '@chainsafe/netmask@2.0.0':
     resolution: {integrity: sha512-I3Z+6SWUoaljh3TBzCnCxjlUyN8tA+NAk5L6m9IxvCf1BENQTePzPMis97CoN/iMW1St3WN+AWCCRp+TTBRiDg==}
@@ -2823,16 +2826,19 @@ packages:
 
   yuku-ast@0.8.7:
     resolution: {integrity: sha512-h6+4bDfyootiMB9vckk5uKo5r5j0GHrkr17FQTDNfEsFT3DWlN9uu1HJwQwc64pgmLCI945fWM3lbTIqxjT3GQ==}
+    deprecated: 'Yuku is now one package with one core. Use "yuku" instead: https://yuku.fyi/javascript/. Existing installs keep working but get no more fixes.'
 
   yuku-codegen@0.8.7:
     resolution: {integrity: sha512-adwDZSh8oVDzhE6Du9PwVWxcOxeV0e2EVhUuMKWfhSY4wkrDq9eqixlxFF3l/XGUV1E7UFzhpz9393MUumkyNw==}
+    deprecated: 'Yuku is now one package with one core. Use "yuku" instead: https://yuku.fyi/javascript/. Existing installs keep working but get no more fixes.'
 
   yuku-parser@0.8.7:
     resolution: {integrity: sha512-vRD9nwt4L3aYpxNqeSC4WqLv58xrXef0Ong1Mc45CTXTIpvLafx7JO05sczmQZwdLEZvywrLOGdNC5+Rp5N1BQ==}
+    deprecated: 'Yuku is now one package with one core. Use "yuku" instead: https://yuku.fyi/javascript/. Existing installs keep working but get no more fixes.'
 
 snapshots:
 
-  '@buf/airalab_connectivity-protocol.bufbuild_es@2.16.0-20261001150442-e61ecb9858dc.1(@bufbuild/protobuf@2.14.0)':
+  '@buf/robonomics_connectivity-protocol.bufbuild_es@2.16.0-20261205063505-1c1e965c5df6.1(@bufbuild/protobuf@2.14.0)':
     dependencies:
       '@bufbuild/protobuf': 2.14.0
 

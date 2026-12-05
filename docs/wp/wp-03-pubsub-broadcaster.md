@@ -46,6 +46,7 @@ Implement `pubsub-broadcaster` as an idempotent Kafka consumer that relays `tele
 
 ## Configuration notes
 
+- GossipSub uses protocol Message ID v1 (content-based SHA-256 over topic and raw payload) for every topic; see `services/pubsub-broadcaster/README.md`.
 - `PUBSUB_TOPIC` controls the deterministic GossipSub fan-out topic (default `telemetry/authorized/v1`).
 - `PUBSUB_RESERVED_PEERS` accepts a comma-separated list of libp2p multiaddrs that should remain permanently connected; the service dials these peers at startup and periodically re-dials to maintain peering.
 

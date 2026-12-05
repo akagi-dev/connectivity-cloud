@@ -23,8 +23,8 @@ import {
   createFakeEnvelopePayload,
   parseFakeSensorCliOptions,
 } from '../src/index.js';
-import { SignedEnvelopeSchema } from '@buf/airalab_connectivity-protocol.bufbuild_es/crypto/v1/envelope_pb.js';
-import { MessageSchema } from '@buf/airalab_connectivity-protocol.bufbuild_es/core/v1/message_pb.js';
+import { SignedEnvelopeSchema } from '@buf/robonomics_connectivity-protocol.bufbuild_es/crypto/v1/envelope_pb.js';
+import { MessageSchema } from '@buf/robonomics_connectivity-protocol.bufbuild_es/core/v1/message_pb.js';
 import { fromBinary } from '@bufbuild/protobuf';
 
 describe('fake sensor CLI', () => {
@@ -99,7 +99,6 @@ describe('fake sensor CLI', () => {
     const envelope = fromBinary(SignedEnvelopeSchema, payload.envelopeBytes);
     const message = fromBinary(MessageSchema, envelope.message);
     expect(message.metadata).toBeDefined();
-    expect(message.metadata?.nodeId).toBe(0n);
     expect(message.metadata?.timestamp).toBe(payload.timestamp);
     expect(message.payload?.case).toBe('urban');
     expect(message.payload?.value?.public).toHaveLength(2);

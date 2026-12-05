@@ -22,7 +22,7 @@ import {
 import {
   SignedEnvelopeSchema,
   SignedEnvelopeBatchSchema,
-} from '@buf/airalab_connectivity-protocol.bufbuild_es/crypto/v1/envelope_pb.js';
+} from '@buf/robonomics_connectivity-protocol.bufbuild_es/crypto/v1/envelope_pb.js';
 import { create, toBinary, fromBinary } from '@bufbuild/protobuf';
 import { promisify } from 'node:util';
 import { zstdCompress, zstdDecompress } from 'node:zlib';

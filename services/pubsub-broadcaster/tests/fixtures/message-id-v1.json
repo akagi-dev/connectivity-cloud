@@ -1,0 +1,98 @@
+{
+  "version": 1,
+  "domain_hex": "73656e736f72732e736f6369616c2f6d736769642f763100",
+  "content_vectors": [
+    {
+      "id": "map-topic",
+      "topic": "map",
+      "topic_length_be_hex": "00000003",
+      "payload_hex": "00ff807b7d0a",
+      "expected_digest_hex": "1c69a7f3d8f58bf6c31e3138c2e616ad3ffc193a4858236aac2f33facbc7a81d"
+    },
+    {
+      "id": "empty",
+      "topic": "sensors.social",
+      "topic_length_be_hex": "0000000e",
+      "payload_hex": "",
+      "expected_digest_hex": "2be281c6b495e5af9d9ce8ffda42279682a1e9c86f6301a3636e664f9c0b93c6"
+    },
+    {
+      "id": "binary",
+      "topic": "sensors.social/telemetry",
+      "topic_length_be_hex": "00000018",
+      "payload_hex": "00ff807b7d0a",
+      "origin": "primary",
+      "sequence_hex": "0000000000000001",
+      "expected_digest_hex": "13ab0af12c64d6abaf4f0b3f561166b17ed77484832b25c03aee17232d5ce344"
+    },
+    {
+      "id": "binary-repeat-other-peer",
+      "topic": "sensors.social/telemetry",
+      "topic_length_be_hex": "00000018",
+      "payload_hex": "00ff807b7d0a",
+      "origin": "fallback",
+      "sequence_hex": "0000000000000002",
+      "expected_digest_hex": "13ab0af12c64d6abaf4f0b3f561166b17ed77484832b25c03aee17232d5ce344"
+    },
+    {
+      "id": "different-topic",
+      "topic": "sensors.social/other",
+      "topic_length_be_hex": "00000014",
+      "payload_hex": "00ff807b7d0a",
+      "expected_digest_hex": "254e5068bc9ccab85f4dfb81a33d1aebaeaddb8fd6662693e9af7a680ab57656"
+    },
+    {
+      "id": "different-payload",
+      "topic": "sensors.social/telemetry",
+      "topic_length_be_hex": "00000018",
+      "payload_hex": "00ff807b7d0b",
+      "expected_digest_hex": "e1e3bab6991a8ba91b6a5227465ee68676acd414b9427c16c5deeeb88ced0f68"
+    },
+    {
+      "id": "unicode-topic",
+      "topic": "sensors.social/温度/🌡",
+      "topic_length_be_hex": "0000001a",
+      "payload_hex": "00ff",
+      "expected_digest_hex": "dadf1df116e3d98fb7f356efe653111efec6e88ce4ae83739514dff655fe028d"
+    },
+    {
+      "id": "long-topic",
+      "topic": "sensors.social/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "topic_length_be_hex": "0000010f",
+      "payload_hex": "00",
+      "expected_digest_hex": "72afaeadcd7cd6b3f1ca12bf41951c9753fa595b35faf978ba01518f13d45590"
+    },
+    {
+      "id": "raw-json-spaced",
+      "topic": "sensors.social/telemetry",
+      "topic_length_be_hex": "00000018",
+      "payload_hex": "7b2261223a20317d",
+      "expected_digest_hex": "de5c2091a0fd1dd6eb1dbc35e2d51aa34ecf5a3873c9c88937ea721bb8fe2a6a"
+    },
+    {
+      "id": "raw-json-compact",
+      "topic": "sensors.social/telemetry",
+      "topic_length_be_hex": "00000018",
+      "payload_hex": "7b2261223a317d",
+      "expected_digest_hex": "cfb55cccf2f08200f8fc904bb84ad974699baf257c58333330e5693d965cc53d"
+    },
+    {
+      "id": "signed-envelope-primary",
+      "topic": "sensors.social/telemetry",
+      "topic_length_be_hex": "00000018",
+      "payload_hex": "0a20620ac65576f307e2f2e42748b0ac3ac4701d91a5d4e9b41e937dfdd6cdbafbfc1210000102030405060708090a0b0c0d0e0f1a060a02082a12002240a5c69095cba170736187edafbb6de8245d41d44bab8796437a1ffbe67f6081a91d87ef36be2b1abcf443ab82be89b6ceaa6208e87015c40cabef0a1e9afc4800",
+      "origin": "primary",
+      "sequence_hex": "0000000000000001",
+      "expected_digest_hex": "bed0d5a39ba0f48a094b6a1c1432a233cb262836d8dcab52b2ef6cd2b2b0026e"
+    },
+    {
+      "id": "signed-envelope-fallback",
+      "topic": "sensors.social/telemetry",
+      "topic_length_be_hex": "00000018",
+      "payload_hex": "0a20620ac65576f307e2f2e42748b0ac3ac4701d91a5d4e9b41e937dfdd6cdbafbfc1210000102030405060708090a0b0c0d0e0f1a060a02082a12002240a5c69095cba170736187edafbb6de8245d41d44bab8796437a1ffbe67f6081a91d87ef36be2b1abcf443ab82be89b6ceaa6208e87015c40cabef0a1e9afc4800",
+      "origin": "fallback",
+      "sequence_hex": "0000000000000002",
+      "expected_digest_hex": "bed0d5a39ba0f48a094b6a1c1432a233cb262836d8dcab52b2ef6cd2b2b0026e"
+    }
+  ]
+}

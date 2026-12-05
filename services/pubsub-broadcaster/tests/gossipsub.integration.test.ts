@@ -26,10 +26,12 @@ import {
   type Libp2pPubsubClient,
 } from '../src/libp2p-node.js';
 import type { PubsubBroadcasterConfig } from '../src/config.js';
+import { messageIdFn } from '../src/message-id.js';
 
 const TEST_TOPIC = 'sensors.social/telemetry/v1';
+const OTHER_TOPIC = 'sensors.social/other/v1';
 
-async function createSubscriberNode() {
+async function createSubscriberNode(subscribeTopics = [TEST_TOPIC]) {
   const privateKey = await generateKeyPair('Ed25519');
   const node = await createLibp2p({
     privateKey,
@@ -39,11 +41,16 @@ async function createSubscriberNode() {
     streamMuxers: [yamux()],
     services: {
       identify: identify(),
-      pubsub: gossipsub({ allowPublishToZeroTopicPeers: true }),
+      pubsub: gossipsub({
+        msgIdFn: messageIdFn,
+        allowPublishToZeroTopicPeers: true,
+      }),
     },
   });
   await node.start();
-  node.services.pubsub.subscribe(TEST_TOPIC);
+  for (const topic of subscribeTopics) {
+    node.services.pubsub.subscribe(topic);
+  }
   return node as Libp2p<{
     identify: ReturnType<ReturnType<typeof identify>>;
     pubsub: ReturnType<ReturnType<typeof gossipsub>>;
@@ -85,9 +92,13 @@ async function waitFor(
 describe('libp2p GossipSub client (real node) integration', () => {
   let subscriberNode: Awaited<ReturnType<typeof createSubscriberNode>> | null =
     null;
+  let fallbackNode: Awaited<ReturnType<typeof createSubscriberNode>> | null =
+    null;
   let client: Libp2pPubsubClient | null = null;
 
   afterEach(async () => {
+    await fallbackNode?.stop();
+    fallbackNode = null;
     await client?.stop();
     await subscriberNode?.stop();
     client = null;
@@ -159,5 +170,57 @@ describe('libp2p GossipSub client (real node) integration', () => {
     // Restart the subscriber node fresh so the reconnect sweep can redial it;
     // its peer id and listen port stay the same since we reuse subscriberNode.
     await waitFor(() => client!.getConnectedPeerCount() === 1, 15000);
+  }, 30000);
+
+  it('suppresses identical bytes from a distinct fallback publisher by content ID', async () => {
+    subscriberNode = await createSubscriberNode([TEST_TOPIC, OTHER_TOPIC]);
+    const subscriberAddr = subscriberNode
+      .getMultiaddrs()
+      .find((addr) => addr.toString().includes('/ip4/127.0.0.1'))!;
+
+    const received: Array<{ topic: string; data: Uint8Array }> = [];
+    subscriberNode.services.pubsub.addEventListener('message', (event) => {
+      received.push({ topic: event.detail.topic, data: event.detail.data });
+    });
+
+    client = await createLibp2pPubsubClient(
+      testConfig({ reservedPeers: [subscriberAddr.toString()] })
+    );
+    await client.start();
+    await waitFor(() => client!.getConnectedPeerCount() === 1);
+
+    // The fallback does not subscribe, so it cannot see the primary's message
+    // through the mesh and reject its own publish as a duplicate.
+    fallbackNode = await createSubscriberNode([]);
+    await fallbackNode.dial(subscriberAddr);
+    await waitFor(
+      () =>
+        client!.getNode().services.pubsub.getSubscribers(TEST_TOPIC).length >
+          0 &&
+        fallbackNode!.services.pubsub.getSubscribers(TEST_TOPIC).length > 0
+    );
+
+    const bytes = new TextEncoder().encode('signed-envelope-bytes');
+    await client.publish(TEST_TOPIC, bytes);
+    await waitFor(() => received.length === 1);
+
+    await fallbackNode.services.pubsub.publish(TEST_TOPIC, bytes);
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    expect(received).toHaveLength(1);
+
+    // Controls: same bytes on another topic and different bytes on the same
+    // topic are distinct messages.
+    await fallbackNode.services.pubsub.publish(OTHER_TOPIC, bytes);
+    await waitFor(() => received.length === 2);
+    await fallbackNode.services.pubsub.publish(
+      TEST_TOPIC,
+      new TextEncoder().encode('other-bytes')
+    );
+    await waitFor(() => received.length === 3);
+    expect(received.map((m) => m.topic)).toEqual([
+      TEST_TOPIC,
+      OTHER_TOPIC,
+      TEST_TOPIC,
+    ]);
   }, 30000);
 });

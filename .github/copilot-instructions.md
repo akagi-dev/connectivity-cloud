@@ -87,7 +87,7 @@ SENSOR_AUTH_STRATEGY (whitelist | none | cps) → endpoint (in-memory lookup, or
 - Workspace references via `@scp/*` path aliases
 
 ### Protobuf and Crypto
-- Wire format: `crypto.v1.SignedEnvelope` from `@buf/airalab_sensors-social-proto.bufbuild_es`
+- Wire format: `crypto.v1.SignedEnvelope` from `@buf/robonomics_connectivity-protocol.bufbuild_es`
 - Signature verification: Ed25519 over `sensor_id || timestamp_le || nonce || message`
 - Use `@polkadot/util-crypto` for Ed25519 operations
 - Binary data encoded as base64 when serialized to Kafka JSON

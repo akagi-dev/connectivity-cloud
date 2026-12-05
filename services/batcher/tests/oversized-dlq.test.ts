@@ -18,7 +18,7 @@ import {
   TelemetryAuthorizedPayloadSchema,
   EnvelopeSchema,
 } from '@scp/core';
-import { SignedEnvelopeSchema } from '@buf/airalab_connectivity-protocol.bufbuild_es/crypto/v1/envelope_pb.js';
+import { SignedEnvelopeSchema } from '@buf/robonomics_connectivity-protocol.bufbuild_es/crypto/v1/envelope_pb.js';
 import { create, toBinary } from '@bufbuild/protobuf';
 import { randomBytes } from 'node:crypto';
 import type { Consumer, Producer } from '@platformatic/kafka';

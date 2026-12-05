@@ -21,7 +21,7 @@ message SignedEnvelope {
 Protocol and schema references:
 
 - Buf Schema Registry docs: https://buf.build/docs
-- Sensors Social module: https://buf.build/airalab/sensors-social-proto
+- Connectivity protocol module: https://buf.build/robonomics/connectivity-protocol
 
 `message` contains:
 
@@ -117,4 +117,4 @@ Signature, timestamp and nonce validation apply in every mode.
 
 ## Sensors payload proto 
 
-- Buf module: `buf.build/airalab/sensors-social-proto`
+- Buf module: `buf.build/robonomics/connectivity-protocol`

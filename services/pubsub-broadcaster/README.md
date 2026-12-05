@@ -26,6 +26,21 @@ startup and automatically redials any that disconnect. Because
 specified as `wss://` multiaddrs (e.g. behind a TLS-terminating relay),
 in addition to plain `tcp`/`ws` addresses.
 
+### Message ID v1
+
+GossipSub message IDs are content-based, per the
+[connectivity protocol](https://github.com/Robonomics/connectivity-protocol)
+(Message ID v1) and apply to every topic:
+`SHA-256("sensors.social/msgid/v1\0" || u32be(topic UTF-8 length) || topic || payload)`,
+full 32 bytes (`src/message-id.ts`). Peer and sequence number are excluded, so
+identical envelopes from the primary and fallback publishers share one ID and
+are suppressed by the receiver's GossipSub duplicate cache. Payload bytes are
+published unchanged. This only suppresses duplicates within the cache
+retention window; it is not an acknowledgement, signature validation, or
+application-level deduplication. All nodes on the topic must deploy Message ID
+v1 for consistent suppression. Conformance vectors are vendored in
+`tests/fixtures/message-id-v1.json`.
+
 ## Environment
 
 - `KAFKA_BROKERS` (default: `localhost:9092`)

@@ -26,7 +26,7 @@ import { fromBinary, toBinary, create } from '@bufbuild/protobuf';
 import {
   SignedEnvelopeSchema,
   type SignedEnvelope,
-} from '@buf/airalab_connectivity-protocol.bufbuild_es/crypto/v1/envelope_pb.js';
+} from '@buf/robonomics_connectivity-protocol.bufbuild_es/crypto/v1/envelope_pb.js';
 import { Consumer, Producer } from '@platformatic/kafka';
 import { createKafkaClientOptions, loadKafkaSecurityConfig } from '@scp/infra';
 import { createServer, type Server } from 'node:http';

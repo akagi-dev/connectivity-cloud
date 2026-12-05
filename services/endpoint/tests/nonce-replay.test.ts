@@ -33,8 +33,8 @@ import {
 } from '@scp/core';
 import type { NonceStore } from '@scp/core';
 import { create, toBinary } from '@bufbuild/protobuf';
-import { SignedEnvelopeSchema } from '@buf/airalab_connectivity-protocol.bufbuild_es/crypto/v1/envelope_pb.js';
-import { MessageSchema } from '@buf/airalab_connectivity-protocol.bufbuild_es/core/v1/message_pb.js';
+import { SignedEnvelopeSchema } from '@buf/robonomics_connectivity-protocol.bufbuild_es/crypto/v1/envelope_pb.js';
+import { MessageSchema } from '@buf/robonomics_connectivity-protocol.bufbuild_es/core/v1/message_pb.js';
 import { createEndpointApp, type EndpointDeps } from '../src/index.js';
 import { InMemoryNonceStore } from './in-memory-nonce-store.js';
 import { InMemoryRegistryReader } from './in-memory-registry-reader.js';
