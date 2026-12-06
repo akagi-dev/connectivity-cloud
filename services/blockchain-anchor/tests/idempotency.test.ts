@@ -174,6 +174,16 @@ function createFakeApi(): {
         },
       },
     },
+    rpc: {
+      chain: {
+        async getFinalizedHead() {
+          return '0xfinalized';
+        },
+      },
+    },
+    async at() {
+      return { query: api.query };
+    },
     tx: {
       cps: {
         setPayload(nodeId: number, payload: number[]) {

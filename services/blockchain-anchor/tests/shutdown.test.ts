@@ -129,6 +129,16 @@ describe('blockchain-anchor graceful shutdown (issue #32)', () => {
           },
         },
       },
+      rpc: {
+        chain: {
+          async getFinalizedHead() {
+            return '0xfinalized';
+          },
+        },
+      },
+      async at() {
+        return { query: api.query };
+      },
       tx: {
         cps: {
           setPayload() {

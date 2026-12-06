@@ -124,6 +124,11 @@ describe('blockchain status observation', () => {
       | undefined;
     const api = {
       query: {
+        cps: {
+          async payload() {
+            return { isSome: false };
+          },
+        },
         system: {
           async account() {
             return { data: { free: { toString: () => '1234567890123456' } } };

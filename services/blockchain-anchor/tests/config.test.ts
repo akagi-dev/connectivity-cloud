@@ -101,6 +101,26 @@ describe('loadBlockchainAnchorConfig', () => {
     expect(config.substrateWsUrl).toBe('ws://localhost:9944');
     expect(config.healthPort).toBe(3050);
     expect(config.maxPayloadBytes).toBe(8192);
+    expect(config.finalizationTimeoutMs).toBe(120_000);
+  });
+
+  it('validates the finalization timeout', async () => {
+    expect(
+      (
+        await loadBlockchainAnchorConfig({
+          ...baseEnv(),
+          BLOCKCHAIN_ANCHOR_FINALIZATION_TIMEOUT_MS: '5000',
+        })
+      ).finalizationTimeoutMs
+    ).toBe(5000);
+    for (const value of ['0', '-1', '12ms', '2147483648']) {
+      await expect(
+        loadBlockchainAnchorConfig({
+          ...baseEnv(),
+          BLOCKCHAIN_ANCHOR_FINALIZATION_TIMEOUT_MS: value,
+        })
+      ).rejects.toThrow('BLOCKCHAIN_ANCHOR_FINALIZATION_TIMEOUT_MS');
+    }
   });
 
   it('parses node_id as zero', async () => {

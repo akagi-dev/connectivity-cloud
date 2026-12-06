@@ -35,6 +35,7 @@ import { createServer, type Server } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import {
   loadBlockchainAnchorConfig,
+  DEFAULT_FINALIZATION_TIMEOUT_MS,
   type AnchorSigner,
   type BlockchainAnchorConfig,
 } from './config.js';
@@ -81,9 +82,13 @@ export interface BlockchainAnchorDeps {
   createHealthServer?: (
     getMetrics: () => BlockchainAnchorMetrics,
     port: number,
-    getStatus?: () => Promise<BlockchainAnchorStatus>
+    getStatus?: () => Promise<BlockchainAnchorStatus>,
+    getConsumerState?: () => ConsumerState
   ) => Server;
+  onConsumerFailure?: () => void;
 }
+
+type ConsumerState = 'starting' | 'running' | 'failed' | 'stopping' | 'stopped';
 
 /**
  * Minimal shape of the `Option<BoundedVec<u8>>` codec returned by the CPS
@@ -269,31 +274,24 @@ async function getAnchoredPayload(
   api: ApiPromise,
   nodeId: number
 ): Promise<Uint8Array | null> {
-  if (!api.query.cps?.payload) {
+  const finalizedHead = await api.rpc.chain.getFinalizedHead();
+  const finalizedApi = await api.at(finalizedHead);
+  const raw = (await finalizedApi.query.cps.payload(
+    nodeId
+  )) as unknown as OptionBytesCodec;
+
+  if (raw?.isSome === false) {
     return null;
   }
-
-  try {
-    const raw = (await api.query.cps.payload(
-      nodeId
-    )) as unknown as OptionBytesCodec;
-
-    if (!raw || raw.isEmpty || raw.isSome === false || !raw.unwrap) {
-      return null;
-    }
-
-    // `toU8a()` defaults to including the SCALE compact-length prefix used
-    // to encode `BoundedVec<u8>`, but `payload.payload` is just the bare zstd
-    // bytes. Pass `true` to strip the length prefix so the comparison is
-    // byte-for-byte against the same shape we submit.
-    return raw.unwrap().toU8a(true);
-  } catch (error) {
-    logWarn('failed to read on-chain payload for idempotency check', {
-      nodeId,
-      reason: error instanceof Error ? error.message : String(error),
-    });
-    return null;
+  if (!raw || typeof raw.unwrap !== 'function') {
+    throw new Error('Invalid cps.payload storage response');
   }
+
+  // `toU8a()` defaults to including the SCALE compact-length prefix used
+  // to encode `BoundedVec<u8>`, but `payload.payload` is just the bare zstd
+  // bytes. Pass `true` to strip the length prefix so the comparison is
+  // byte-for-byte against the same shape we submit.
+  return raw.unwrap().toU8a(true);
 }
 
 /**
@@ -462,15 +460,11 @@ async function observeBlockchain(
 }
 
 /**
- * Forward an oversized `telemetry.batched.v1` record to the DLQ topic,
- * preserving its original bytes. This is a permanent upstream contract
- * violation (the batcher is supposed to guarantee `payload <=
- * maxPayloadBytes`), so the record must be durably routed to the DLQ rather
- * than silently dropped: the offset is only committed after this publish is
- * confirmed.
+ * Forward an invalid record to the DLQ, preserving its bytes and source
+ * coordinates. The source offset is committed only after publication.
  */
-async function publishOversizedToDlq(
-  raw: Uint8Array,
+async function publishToDlq(
+  raw: Uint8Array | null,
   partition: number,
   offset: bigint,
   reason: string,
@@ -478,22 +472,24 @@ async function publishOversizedToDlq(
   config: BlockchainAnchorConfig
 ): Promise<void> {
   await producer.send({
+    acks: -1,
     messages: [
       {
         topic: TELEMETRY_TOPICS.DLQ,
-        value: Buffer.from(raw),
+        value: raw === null ? Buffer.alloc(0) : Buffer.from(raw),
         headers: {
           source_topic: Buffer.from(TELEMETRY_TOPICS.BATCHED),
           source_service: Buffer.from(config.source),
           source_partition: Buffer.from(String(partition)),
           source_offset: Buffer.from(String(offset)),
           reason: Buffer.from(reason),
+          ...(raw === null ? { source_value_null: Buffer.from('true') } : {}),
         },
       },
     ],
   });
 
-  logWarn('oversized batch routed to DLQ', {
+  logWarn('record routed to DLQ', {
     partition,
     offset: offset.toString(),
     dlq_topic: TELEMETRY_TOPICS.DLQ,
@@ -510,7 +506,9 @@ async function sendSetPayloadExtrinsic(
   api: ApiPromise,
   signer: AnchorSigner,
   nodeId: number,
-  payload: Uint8Array
+  payload: Uint8Array,
+  batchId: string,
+  timeoutMs: number
 ): Promise<FinalizedExtrinsic> {
   logDebug('preparing set_payload extrinsic', {
     nodeId,
@@ -535,97 +533,136 @@ async function sendSetPayloadExtrinsic(
 
   return new Promise((resolve, reject) => {
     let unsub: (() => void) | null = null;
-
-    extrinsic
-      .signAndSend(signer, (result) => {
-        logDebug('extrinsic status update', {
-          status: result.status.type,
-          isFinalized: result.isFinalized,
-          isInBlock: result.isInBlock,
-        });
-
-        if (result.status.isInBlock) {
-          logInfo('extrinsic in block', {
-            blockHash: result.status.asInBlock.toString(),
+    let settled = false;
+    let status = 'pending';
+    const startedAt = Date.now();
+    const cleanup = (): void => {
+      if (unsub) {
+        const unsubscribe = unsub;
+        unsub = null;
+        try {
+          unsubscribe();
+        } catch {
+          logWarn('extrinsic unsubscribe failed', {
             nodeId,
-            payload_size: payload.length,
+            batch_id: batchId,
           });
         }
+      }
+    };
+    const finish = (error: unknown, result?: FinalizedExtrinsic): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      cleanup();
+      if (error !== null) reject(error);
+      else resolve(result!);
+    };
+    const timer = setTimeout(() => {
+      const error = new Error('Extrinsic finalization timed out');
+      logError('extrinsic finalization timed out', error, {
+        batch_id: batchId,
+        node_id: nodeId,
+        elapsed_ms: Date.now() - startedAt,
+        status,
+      });
+      finish(error);
+    }, timeoutMs);
 
-        if (result.status.isFinalized) {
-          logInfo('extrinsic finalized', {
-            blockHash: result.status.asFinalized.toString(),
-            nodeId,
-            payload_size: payload.length,
+    try {
+      const submission = extrinsic.signAndSend(signer, (result) => {
+        if (settled) return;
+        try {
+          status = result.status.type;
+          logDebug('extrinsic status update', {
+            status: result.status.type,
+            isFinalized: result.isFinalized,
+            isInBlock: result.isInBlock,
           });
 
-          if (unsub) {
-            unsub();
+          if (result.status.isInBlock) {
+            logInfo('extrinsic in block', {
+              blockHash: result.status.asInBlock.toString(),
+              nodeId,
+              payload_size: payload.length,
+            });
           }
 
-          // Check for errors in events
-          if (!api.events.system?.ExtrinsicFailed) {
-            resolve({
+          if (result.status.isFinalized) {
+            logInfo('extrinsic finalized', {
+              blockHash: result.status.asFinalized.toString(),
+              nodeId,
+              payload_size: payload.length,
+            });
+
+            // Check for errors in events
+            if (!api.events.system?.ExtrinsicFailed) {
+              finish(null, {
+                blockHash: result.status.asFinalized.toString(),
+                extrinsicIndex: result.txIndex ?? null,
+              });
+              return;
+            }
+
+            const hasError = result.events.some((record) => {
+              const event = record.event;
+              return api.events.system?.ExtrinsicFailed?.is(event) ?? false;
+            });
+
+            if (hasError) {
+              const errorEvent = result.events.find((record) =>
+                api.events.system?.ExtrinsicFailed?.is(record.event)
+              );
+              const errorData = errorEvent?.event.data;
+              logError(
+                'extrinsic failed in finalized block',
+                new Error('ExtrinsicFailed'),
+                {
+                  nodeId,
+                  payload_size: payload.length,
+                  errorData: errorData?.toString(),
+                }
+              );
+              finish(
+                new Error(
+                  `Extrinsic failed: ${errorData?.toString() ?? 'unknown error'}`
+                )
+              );
+              return;
+            }
+
+            finish(null, {
               blockHash: result.status.asFinalized.toString(),
               extrinsicIndex: result.txIndex ?? null,
             });
-            return;
+          } else if (result.isError) {
+            const error = new Error('Transaction failed with status error');
+            logError('extrinsic submission error', error, {
+              nodeId,
+              payload_size: payload.length,
+              status: result.status.type,
+            });
+            finish(error);
           }
-
-          const hasError = result.events.some((record) => {
-            const event = record.event;
-            return api.events.system?.ExtrinsicFailed?.is(event) ?? false;
-          });
-
-          if (hasError) {
-            const errorEvent = result.events.find((record) =>
-              api.events.system?.ExtrinsicFailed?.is(record.event)
-            );
-            const errorData = errorEvent?.event.data;
-            logError(
-              'extrinsic failed in finalized block',
-              new Error('ExtrinsicFailed'),
-              {
-                nodeId,
-                payload_size: payload.length,
-                errorData: errorData?.toString(),
-              }
-            );
-            reject(
-              new Error(
-                `Extrinsic failed: ${errorData?.toString() ?? 'unknown error'}`
-              )
-            );
-            return;
-          }
-
-          resolve({
-            blockHash: result.status.asFinalized.toString(),
-            extrinsicIndex: result.txIndex ?? null,
-          });
-        } else if (result.isError) {
-          if (unsub) {
-            unsub();
-          }
-          const error = new Error('Transaction failed with status error');
-          logError('extrinsic submission error', error, {
+        } catch (error) {
+          finish(error ?? new Error('Invalid extrinsic callback'));
+        }
+      });
+      void submission
+        .then((unsubscribe) => {
+          unsub = unsubscribe;
+          if (settled) cleanup();
+        })
+        .catch((error: unknown) => {
+          logError('failed to submit extrinsic', error, {
             nodeId,
             payload_size: payload.length,
-            status: result.status.type,
           });
-          reject(error);
-        }
-      })
-      .then((unsubscribe) => {
-        unsub = unsubscribe;
-      })
-      .catch((error) => {
-        logError('failed to submit extrinsic', error, {
-          nodeId,
-          payload_size: payload.length,
+          finish(error ?? new Error('Extrinsic submission failed'));
         });
-        reject(error);
-      });
+    } catch (error) {
+      finish(error ?? new Error('Extrinsic submission failed'));
+    }
   });
 }
 
@@ -663,6 +700,7 @@ export function createBlockchainAnchorService(
   let runPromise: Promise<void> | null = null;
   let healthServer: Server | null = null;
   let shouldStop = false;
+  let consumerState: ConsumerState = 'stopped';
 
   const metrics: BlockchainAnchorMetrics = {
     consumed: 0,
@@ -767,6 +805,7 @@ export function createBlockchainAnchorService(
 
       started = true;
       shouldStop = false;
+      consumerState = 'starting';
       logInfo('starting service', {
         consumerGroupId: config.consumerGroupId,
         kafkaBrokers: config.kafkaBrokers,
@@ -783,6 +822,9 @@ export function createBlockchainAnchorService(
           const provider = new WsProvider(config.substrateWsUrl);
           api = await ApiPromise.create({ provider: provider });
           await api.isReady;
+        }
+        if (typeof api.query.cps?.payload !== 'function') {
+          throw new Error('cps.payload storage query not found');
         }
         logInfo('connected to substrate', {
           substrateWsUrl: config.substrateWsUrl,
@@ -808,9 +850,11 @@ export function createBlockchainAnchorService(
         healthServer = createHealthServer(
           getMetrics,
           config.healthPort,
-          getStatus
+          getStatus,
+          () => consumerState
         );
 
+        consumerState = 'running';
         runPromise = (async () => {
           try {
             for await (const message of consumerStream) {
@@ -818,36 +862,50 @@ export function createBlockchainAnchorService(
                 break;
               }
 
-              if (!message.value) {
-                logWarn('received null message value; skipping');
-                continue;
-              }
-
               let envelope: MessageShape<typeof EnvelopeSchema>;
               let payload: TelemetryBatchedPayload;
               try {
+                if (message.value === null) {
+                  throw new Error('NULL_VALUE');
+                }
                 envelope = fromBinary(
                   EnvelopeSchema,
                   new Uint8Array(message.value)
                 );
 
                 if (envelope.eventType !== TELEMETRY_TOPICS.BATCHED) {
-                  logDebug('non-batched envelope ignored', {
-                    eventType: envelope.eventType,
-                  });
-                  continue;
+                  throw new Error('UNEXPECTED_EVENT_TYPE');
                 }
 
                 payload = fromBinary(
                   TelemetryBatchedPayloadSchema,
                   envelope.payload
                 ) as TelemetryBatchedPayload;
+if (
+  !payload.batchId ||
+  payload.payload.length === 0 ||
+  payload.compressedSize !== payload.payload.length ||
+  payload.payloadHash.length !== 32 ||
+  !bytesEqual(payload.payloadHash, blake2AsU8a(payload.payload, 256))
+) {
+  throw new Error('MALFORMED_ENVELOPE');
+}
+                }
               } catch (error) {
-                logWarn('envelope parse error', {
-                  reason:
-                    error instanceof Error ? error.message : String(error),
-                });
-                // Commit offset for invalid messages to skip them
+                const invalidReason =
+                  error instanceof Error &&
+                  (error.message === 'NULL_VALUE' ||
+                    error.message === 'UNEXPECTED_EVENT_TYPE')
+                    ? error.message
+                    : 'MALFORMED_ENVELOPE';
+                await publishToDlq(
+                  message.value,
+                  message.partition,
+                  message.offset,
+                  invalidReason,
+                  producer,
+                  config
+                );
                 await consumer.commit({
                   offsets: [
                     {
@@ -884,8 +942,8 @@ export function createBlockchainAnchorService(
                   }
                 );
 
-                await publishOversizedToDlq(
-                  new Uint8Array(message.value),
+                await publishToDlq(
+                  message.value,
                   message.partition,
                   message.offset,
                   'ANCHOR_PAYLOAD_TOO_LARGE',
@@ -947,7 +1005,10 @@ export function createBlockchainAnchorService(
                     api!,
                     config.signer,
                     config.nodeId,
-                    payload.payload
+                    payload.payload,
+                    payload.batchId,
+                    config.finalizationTimeoutMs ??
+                      DEFAULT_FINALIZATION_TIMEOUT_MS
                   );
 
                   metrics.anchored += 1;
@@ -1001,12 +1062,31 @@ export function createBlockchainAnchorService(
             logError('consumer stream error', error);
             throw error;
           }
-        })();
+        })().then(
+          () => {
+            if (!shouldStop) {
+              consumerState = 'failed';
+              logError(
+                'consumer stream ended unexpectedly',
+                new Error('CONSUMER_STREAM_ENDED')
+              );
+              deps.onConsumerFailure?.();
+            }
+          },
+          (error: unknown) => {
+            if (!shouldStop) {
+              consumerState = 'failed';
+              logError('consumer stream failed', error);
+              deps.onConsumerFailure?.();
+            }
+          }
+        );
 
         logInfo('service started');
       } catch (error) {
         logError('service failed to start', error);
         started = false;
+        consumerState = 'failed';
         runPromise = null;
 
         if (healthServer) {
@@ -1036,6 +1116,7 @@ export function createBlockchainAnchorService(
 
       started = false;
       shouldStop = true;
+      consumerState = 'stopping';
       logInfo('stopping service');
 
       // Stop pulling new messages, but do not disconnect the blockchain API
@@ -1078,6 +1159,7 @@ export function createBlockchainAnchorService(
       }
 
       logInfo('service stopped');
+      consumerState = 'stopped';
     },
     getMetrics(): Readonly<BlockchainAnchorMetrics> {
       return metrics;
@@ -1088,19 +1170,26 @@ export function createBlockchainAnchorService(
 function startHealthAndMetricsServer(
   getMetrics: () => BlockchainAnchorMetrics,
   port: number,
-  getStatus: () => Promise<BlockchainAnchorStatus> = async () => emptyStatus()
+  getStatus: () => Promise<BlockchainAnchorStatus> = async () => emptyStatus(),
+  getConsumerState: () => ConsumerState = () => 'stopped'
 ): Server {
   const server = createServer((request, response) => {
-    // The server starts listening only after the Kafka consumer is running,
-    // so a successful response also proves the service is ready.
     if (request.url === '/health' || request.url === '/ready') {
       logDebug('health check requested');
-      response.statusCode = 200;
+      const state = getConsumerState();
+      const ready = state === 'running';
+      response.statusCode = request.url === '/ready' && !ready ? 503 : 200;
       response.setHeader('content-type', 'application/json; charset=utf-8');
       // Allow the endpoint service's status page to poll this endpoint
       // directly from the browser.
       response.setHeader('access-control-allow-origin', '*');
-      response.end(JSON.stringify({ status: 'ok' }));
+      response.end(
+        JSON.stringify(
+          request.url === '/ready' && !ready
+            ? { status: 'unavailable', consumer: state }
+            : { status: 'ok' }
+        )
+      );
       return;
     }
 
@@ -1149,7 +1238,8 @@ function startHealthAndMetricsServer(
 
 export async function startBlockchainAnchor(): Promise<BlockchainAnchorService> {
   const service = createBlockchainAnchorService(
-    await loadBlockchainAnchorConfig()
+    await loadBlockchainAnchorConfig(),
+    { onConsumerFailure: () => process.exit(1) }
   );
   await service.start();
   logInfo('service started (direct run)');
