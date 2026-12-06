@@ -881,8 +881,15 @@ export function createBlockchainAnchorService(
                   TelemetryBatchedPayloadSchema,
                   envelope.payload
                 ) as TelemetryBatchedPayload;
-                if (!payload.batchId || payload.payload.length === 0) {
-                  throw new Error('MALFORMED_ENVELOPE');
+if (
+  !payload.batchId ||
+  payload.payload.length === 0 ||
+  payload.compressedSize !== payload.payload.length ||
+  payload.payloadHash.length !== 32 ||
+  !bytesEqual(payload.payloadHash, blake2AsU8a(payload.payload, 256))
+) {
+  throw new Error('MALFORMED_ENVELOPE');
+}
                 }
               } catch (error) {
                 const invalidReason =
