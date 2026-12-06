@@ -23,6 +23,8 @@ import { DEFAULT_ANCHOR_MAX_PAYLOAD_BYTES } from '@scp/core';
 /** Signing account built once from the seed file. */
 export type AnchorSigner = ReturnType<Keyring['addFromUri']>;
 
+export const DEFAULT_FINALIZATION_TIMEOUT_MS = 120_000;
+
 export interface BlockchainAnchorConfig {
   kafkaBrokers: string[];
   /** Kafka TLS/SASL settings shared by every producer and consumer. */
@@ -35,6 +37,8 @@ export interface BlockchainAnchorConfig {
   healthPort: number;
   /** Maximum size, in bytes, of a chain-ready compressed payload (defensive check). */
   maxPayloadBytes: number;
+  /** Maximum time for submission and finalization. */
+  finalizationTimeoutMs?: number;
   /** Value used as the `source_service` DLQ header when forwarding records. */
   source: string;
 }
@@ -92,6 +96,22 @@ export async function loadBlockchainAnchorConfig(
   }
   const suri = readSuriFile(suriFile);
 
+  const timeoutValue = env.BLOCKCHAIN_ANCHOR_FINALIZATION_TIMEOUT_MS;
+  const finalizationTimeoutMs =
+    timeoutValue === undefined
+      ? DEFAULT_FINALIZATION_TIMEOUT_MS
+      : Number(timeoutValue);
+  if (
+    (timeoutValue !== undefined && !/^\d+$/.test(timeoutValue)) ||
+    !Number.isSafeInteger(finalizationTimeoutMs) ||
+    finalizationTimeoutMs < 1 ||
+    finalizationTimeoutMs > 2_147_483_647
+  ) {
+    throw new Error(
+      'BLOCKCHAIN_ANCHOR_FINALIZATION_TIMEOUT_MS must be an integer between 1 and 2147483647'
+    );
+  }
+
   await cryptoWaitReady();
   const signer = new Keyring({ type: 'sr25519' }).addFromUri(suri);
 
@@ -113,6 +133,7 @@ export async function loadBlockchainAnchorConfig(
       env.ANCHOR_MAX_PAYLOAD_BYTES,
       DEFAULT_ANCHOR_MAX_PAYLOAD_BYTES
     ),
+    finalizationTimeoutMs,
     source: env.BLOCKCHAIN_ANCHOR_SOURCE ?? 'blockchain-anchor',
   };
 }

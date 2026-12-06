@@ -39,6 +39,8 @@ compressed payload it is about to anchor:
   committed as normal.
 - If the on-chain payload differs (or is unset), the extrinsic is submitted
   as usual and the offset is committed only after finalization succeeds.
+- If the storage query fails, no extrinsic is submitted and the offset is
+  left uncommitted. The `cps.payload` query must be available at startup.
 
 This makes the idempotency check authoritative: it relies on the actual
 chain state rather than a local/Redis marker, so it also covers the crash
@@ -59,6 +61,7 @@ Environment variables:
 - `BLOCKCHAIN_ANCHOR_SURI_FILE` - **Required** - Path to a file containing the account seed/mnemonic/SURI for signing transactions (surrounding whitespace is trimmed)
 - `SUBSTRATE_WS_URL` - Substrate WebSocket endpoint (default: `ws://localhost:9944`)
 - `BLOCKCHAIN_ANCHOR_HEALTH_PORT` - Health check server port (default: `3050`); Cloud Run `PORT` takes precedence
+- `BLOCKCHAIN_ANCHOR_FINALIZATION_TIMEOUT_MS` - Submission and finalization deadline in milliseconds (default: `120000`, range: 1–2147483647)
 - `BLOCKCHAIN_ANCHOR_STATUS_REDIS_KEY` - Redis hash used for the last finalized batch observation (default: `blockchain-anchor:v1:last-finalized`)
 - `BLOCKCHAIN_ANCHOR_OBSERVATION_STALE_MS` - Age after which the last finalized batch is labeled stale (default: 24 hours)
 - `ANCHOR_MAX_PAYLOAD_BYTES` - Maximum accepted compressed payload size in bytes (default: `8192`, shared default defined in `@scp/core`)
@@ -115,6 +118,11 @@ node services/blockchain-anchor/dist/index.mjs
 curl http://localhost:3050/health
 ```
 
+`/health` checks process liveness. `/ready` returns 200 only while the consumer
+loop is running, and otherwise returns 503 with its lifecycle state. An
+unexpected stream failure or completion causes the standalone process to exit
+with an error so the platform can restart it from the last committed offset.
+
 ## Metrics
 
 ```bash
@@ -161,10 +169,14 @@ Returns:
 
 ## Error Handling
 
-- **Invalid messages**: Skipped (offset committed)
-- **Oversized payloads**: Rejected as a permanent contract violation (offset committed, not retried)
-- **Blockchain errors**: Message not committed, will be retried
-- **Connection loss**: Service stops, must be restarted
+- **Invalid or oversized messages**: Forwarded to the DLQ with source metadata;
+  the offset is committed only after Kafka acknowledges the DLQ publication.
+  Null values are represented by empty bytes and a `source_value_null` header.
+- **Blockchain errors or finalization timeout**: The message is not committed;
+  the standalone process exits for restart and redelivery. A timed-out
+  transaction may still finalize, so the chain is checked again on redelivery.
+- **Consumer stream failure or completion**: Readiness fails and the standalone
+  process exits for restart.
 
 ## Integration
 

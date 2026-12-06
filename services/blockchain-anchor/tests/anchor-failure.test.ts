@@ -20,8 +20,8 @@ import {
 } from '@scp/core';
 import { create, toBinary } from '@bufbuild/protobuf';
 import type { ApiPromise } from '@polkadot/api';
-import type { Consumer } from '@platformatic/kafka';
-import { describe, expect, it } from 'vitest';
+import type { Consumer, Producer } from '@platformatic/kafka';
+import { describe, expect, it, vi } from 'vitest';
 import { createBlockchainAnchorService } from '../src/index.js';
 import type { BlockchainAnchorConfig } from '../src/config.js';
 import { aliceSigner } from './signer.js';
@@ -46,8 +46,274 @@ interface FakeMessage {
   topic: string;
   partition: number;
   offset: bigint;
-  value: Buffer;
+  value: Buffer | null;
 }
+
+describe('blockchain-anchor resilience', () => {
+  const record = (): FakeMessage =>
+    createBatchedMessage('evt', 'batch', Buffer.from('payload'), 3, 7n);
+
+  function setup(
+    messages: FakeMessage[],
+    options: {
+      query?: () => Promise<unknown>;
+      submit?: (callback: (result: any) => void) => Promise<() => void>;
+      send?: () => Promise<void>;
+      endStream?: boolean;
+      port?: number;
+    } = {}
+  ) {
+    const commits: bigint[] = [];
+    const sent: any[] = [];
+    const submit = vi.fn(options.submit ?? (() => Promise.resolve(() => {})));
+    let closeStream!: () => void;
+    const closed = new Promise<void>((resolve) => {
+      closeStream = resolve;
+    });
+    const consumer = {
+      async consume() {
+        return (async function* () {
+          yield* messages;
+          if (!options.endStream) await closed;
+        })();
+      },
+      async commit({ offsets }: { offsets: { offset: bigint }[] }) {
+        commits.push(...offsets.map((offset) => offset.offset));
+      },
+      async close() {
+        closeStream();
+      },
+    } as unknown as Consumer;
+    const producer = {
+      async send({ messages }: { messages: any[] }) {
+        sent.push(...messages);
+        await options.send?.();
+      },
+      async close() {},
+    } as unknown as Producer;
+    const api = {
+      query: {
+        cps: {
+          payload: options.query ?? (async () => ({ isSome: false })),
+        },
+      },
+      tx: {
+        cps: {
+          setPayload: () => ({
+            signAndSend: (_signer: unknown, callback: (result: any) => void) =>
+              submit(callback),
+          }),
+        },
+      },
+      events: {},
+      rpc: {
+        chain: {
+          getHeader: async () => {
+            throw new Error('unavailable');
+          },
+        },
+      },
+      async disconnect() {},
+    } as unknown as ApiPromise;
+    const recover = vi.fn();
+    const service = createBlockchainAnchorService(
+      testConfig({
+        finalizationTimeoutMs: 30,
+        healthPort: options.port ?? 3053,
+      }),
+      {
+        createConsumer: () => consumer,
+        createProducer: () => producer,
+        createApi: async () => api,
+        onConsumerFailure: recover,
+        ...(options.port === undefined
+          ? {
+              createHealthServer: () =>
+                ({
+                  close(callback: () => void) {
+                    callback();
+                  },
+                }) as unknown as import('node:http').Server,
+            }
+          : {}),
+      }
+    );
+    return { service, commits, sent, submit, recover, api };
+  }
+
+  it('fails closed on a storage RPC error', async () => {
+    const test = setup([record()], {
+      query: async () => {
+        throw new Error('RPC unavailable');
+      },
+    });
+    await test.service.start();
+    await vi.waitFor(() => expect(test.recover).toHaveBeenCalledOnce());
+    expect(test.submit).not.toHaveBeenCalled();
+    expect(test.commits).toEqual([]);
+    await test.service.stop();
+  });
+
+  it('rejects startup if the storage query is unavailable', async () => {
+    const test = setup([]);
+    (test.api.query as any).cps = {};
+    await expect(test.service.start()).rejects.toThrow('cps.payload');
+  });
+
+  it.each([
+    ['null', null, 'NULL_VALUE'],
+    ['malformed envelope', Buffer.from([0xff]), 'MALFORMED_ENVELOPE'],
+    [
+      'unexpected event',
+      Buffer.from(
+        toBinary(EnvelopeSchema, create(EnvelopeSchema, { eventType: 'other' }))
+      ),
+      'UNEXPECTED_EVENT_TYPE',
+    ],
+    [
+      'malformed payload',
+      Buffer.from(
+        toBinary(
+          EnvelopeSchema,
+          create(EnvelopeSchema, {
+            eventType: TELEMETRY_TOPICS.BATCHED,
+            payload: new Uint8Array([0xff]),
+          })
+        )
+      ),
+      'MALFORMED_ENVELOPE',
+    ],
+  ])('routes %s to DLQ before committing', async (_label, value, reason) => {
+    let confirm!: () => void;
+    const published = new Promise<void>((resolve) => {
+      confirm = resolve;
+    });
+    const test = setup([{ ...record(), value }], { send: () => published });
+    await test.service.start();
+    await vi.waitFor(() => expect(test.sent).toHaveLength(1));
+    expect(test.commits).toEqual([]);
+    expect(test.sent[0]).toMatchObject({
+      topic: TELEMETRY_TOPICS.DLQ,
+      value: value ?? Buffer.alloc(0),
+      headers: {
+        source_topic: Buffer.from(TELEMETRY_TOPICS.BATCHED),
+        source_partition: Buffer.from('3'),
+        source_offset: Buffer.from('7'),
+        source_service: Buffer.from('blockchain-anchor'),
+        reason: Buffer.from(reason),
+      },
+    });
+    if (value === null) {
+      expect(test.sent[0].headers.source_value_null.toString()).toBe('true');
+    }
+    confirm();
+    await vi.waitFor(() => expect(test.commits).toEqual([8n]));
+    expect(test.submit).not.toHaveBeenCalled();
+    await test.service.stop();
+  });
+
+  it('does not commit when DLQ publication fails', async () => {
+    const test = setup([{ ...record(), value: null }], {
+      send: async () => {
+        throw new Error('DLQ unavailable');
+      },
+    });
+    await test.service.start();
+    await vi.waitFor(() => expect(test.recover).toHaveBeenCalledOnce());
+    expect(test.commits).toEqual([]);
+    await test.service.stop();
+  });
+
+  it('times out and unsubscribes even when the subscription arrives late', async () => {
+    let release!: (unsubscribe: () => void) => void;
+    const unsubscribe = vi.fn();
+    const test = setup([record()], {
+      submit: () =>
+        new Promise((resolve) => {
+          release = resolve;
+        }),
+    });
+    await test.service.start();
+    await vi.waitFor(() => expect(test.recover).toHaveBeenCalledOnce());
+    expect(test.commits).toEqual([]);
+    release(unsubscribe);
+    await vi.waitFor(() => expect(unsubscribe).toHaveBeenCalledOnce());
+    await test.service.stop();
+  });
+
+  it('unsubscribes an established subscription on timeout', async () => {
+    const unsubscribe = vi.fn();
+    const test = setup([record()], {
+      submit: async () => unsubscribe,
+    });
+    await test.service.start();
+    await vi.waitFor(() => expect(test.recover).toHaveBeenCalledOnce());
+    expect(unsubscribe).toHaveBeenCalledOnce();
+    expect(test.commits).toEqual([]);
+    await test.service.stop();
+  });
+
+  it.each(['finalized', 'error'])(
+    'unsubscribes when callback reports %s before subscription resolves',
+    async (kind) => {
+      const unsubscribe = vi.fn();
+      const test = setup([record()], {
+        submit: async (callback) => {
+          callback({
+            status: {
+              type: kind,
+              isFinalized: kind === 'finalized',
+              asFinalized: { toString: () => '0x1' },
+            },
+            isError: kind === 'error',
+            events: [],
+          });
+          return unsubscribe;
+        },
+      });
+      await test.service.start();
+      await vi.waitFor(() => expect(unsubscribe).toHaveBeenCalledOnce());
+      await vi.waitFor(() =>
+        expect(
+          kind === 'finalized' ? test.commits : test.recover.mock.calls
+        ).toHaveLength(1)
+      );
+      await test.service.stop();
+    }
+  );
+
+  it.each(['throw', 'reject'])(
+    'fails without committing on signAndSend %s',
+    async (kind) => {
+      const test = setup([record()], {
+        submit: () => {
+          if (kind === 'throw') throw new Error('submission failed');
+          return Promise.reject(new Error('submission failed'));
+        },
+      });
+      await test.service.start();
+      await vi.waitFor(() => expect(test.recover).toHaveBeenCalledOnce());
+      expect(test.commits).toEqual([]);
+      await test.service.stop();
+    }
+  );
+
+  it('marks readiness failed and triggers recovery on unexpected stream completion while health remains live', async () => {
+    const test = setup([], { endStream: true, port: 39053 });
+    await test.service.start();
+    await vi.waitFor(() => expect(test.recover).toHaveBeenCalledOnce());
+    await vi.waitFor(async () =>
+      expect((await fetch('http://127.0.0.1:39053/ready')).status).toBe(503)
+    );
+    const ready = await fetch('http://127.0.0.1:39053/ready');
+    expect(await ready.json()).toEqual({
+      status: 'unavailable',
+      consumer: 'failed',
+    });
+    expect((await fetch('http://127.0.0.1:39053/health')).status).toBe(200);
+    await test.service.stop();
+  });
+});
 
 function createBatchedMessage(
   eventId: string,
@@ -65,7 +331,6 @@ function createBatchedMessage(
     compressedSize: payload.length,
     payloadHash: Buffer.alloc(32, 3),
   });
-
   const envelope = create(EnvelopeSchema, {
     eventId,
     eventType: TELEMETRY_TOPICS.BATCHED,
