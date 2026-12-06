@@ -29,8 +29,8 @@ and Kafka offset management alone cannot make the blockchain side effect
 exactly-once.
 
 To close that gap, before submitting a `setPayload` extrinsic the service
-queries the **current on-chain payload** for the configured CPS node
-(`api.query.cps.payload(node_id)`) and compares it byte-for-byte against the
+queries the **finalized on-chain payload** for the configured CPS node
+(`api.at(finalizedHead).query.cps.payload(node_id)`) and compares it against the
 compressed payload it is about to anchor:
 
 - If the on-chain payload **already matches**, the extrinsic is **not**
@@ -174,7 +174,9 @@ Returns:
   Null values are represented by empty bytes and a `source_value_null` header.
 - **Blockchain errors or finalization timeout**: The message is not committed;
   the standalone process exits for restart and redelivery. A timed-out
-  transaction may still finalize, so the chain is checked again on redelivery.
+  transaction may still finalize, so finalized chain state is checked again on
+  redelivery. A transaction included only in an unfinalized block is not
+  treated as confirmed.
 - **Consumer stream failure or completion**: Readiness fails and the standalone
   process exits for restart.
 

@@ -274,7 +274,9 @@ async function getAnchoredPayload(
   api: ApiPromise,
   nodeId: number
 ): Promise<Uint8Array | null> {
-  const raw = (await api.query.cps.payload(
+  const finalizedHead = await api.rpc.chain.getFinalizedHead();
+  const finalizedApi = await api.at(finalizedHead);
+  const raw = (await finalizedApi.query.cps.payload(
     nodeId
   )) as unknown as OptionBytesCodec;
 
@@ -879,6 +881,9 @@ export function createBlockchainAnchorService(
                   TelemetryBatchedPayloadSchema,
                   envelope.payload
                 ) as TelemetryBatchedPayload;
+                if (!payload.batchId || payload.payload.length === 0) {
+                  throw new Error('MALFORMED_ENVELOPE');
+                }
               } catch (error) {
                 const invalidReason =
                   error instanceof Error &&

@@ -97,6 +97,9 @@ describe('blockchain-anchor resilience', () => {
           payload: options.query ?? (async () => ({ isSome: false })),
         },
       },
+      async at() {
+        return { query: api.query };
+      },
       tx: {
         cps: {
           setPayload: () => ({
@@ -108,6 +111,7 @@ describe('blockchain-anchor resilience', () => {
       events: {},
       rpc: {
         chain: {
+          getFinalizedHead: async () => '0xfinalized',
           getHeader: async () => {
             throw new Error('unavailable');
           },
@@ -154,6 +158,61 @@ describe('blockchain-anchor resilience', () => {
     await test.service.stop();
   });
 
+  it('changes readiness on loop rejection without affecting liveness', async () => {
+    let fail!: (error: Error) => void;
+    const query = new Promise<unknown>((_resolve, reject) => {
+      fail = reject;
+    });
+    const test = setup([record()], { query: () => query, port: 39054 });
+    await test.service.start();
+    try {
+      await vi.waitFor(async () =>
+        expect((await fetch('http://127.0.0.1:39054/ready')).status).toBe(200)
+      );
+      fail(new Error('RPC unavailable'));
+      await vi.waitFor(() => expect(test.recover).toHaveBeenCalledOnce());
+      expect((await fetch('http://127.0.0.1:39054/ready')).status).toBe(503);
+      expect((await fetch('http://127.0.0.1:39054/health')).status).toBe(200);
+      expect(test.commits).toEqual([]);
+    } finally {
+      await test.service.stop();
+    }
+  });
+
+  it('checks finalized state rather than a matching unfinalized best block', async () => {
+    const test = setup([record()], {
+      submit: async (callback) => {
+        callback({
+          status: {
+            type: 'Finalized',
+            isFinalized: true,
+            asFinalized: { toString: () => '0x1' },
+          },
+          isError: false,
+          events: [],
+        });
+        return () => {};
+      },
+    });
+    const bestQuery = vi.fn(async () => ({
+      isSome: true,
+      unwrap: () => ({ toU8a: () => Buffer.from('payload') }),
+    }));
+    const finalizedQuery = vi.fn(async () => ({ isSome: false }));
+    (test.api.query as any).cps.payload = bestQuery;
+    const at = vi.fn(async () => ({
+      query: { cps: { payload: finalizedQuery } },
+    }));
+    (test.api as any).at = at;
+    await test.service.start();
+    await vi.waitFor(() => expect(test.commits).toEqual([8n]));
+    expect(at).toHaveBeenCalledWith('0xfinalized');
+    expect(bestQuery).not.toHaveBeenCalled();
+    expect(finalizedQuery).toHaveBeenCalledWith(0);
+    expect(test.submit).toHaveBeenCalledOnce();
+    await test.service.stop();
+  });
+
   it('rejects startup if the storage query is unavailable', async () => {
     const test = setup([]);
     (test.api.query as any).cps = {};
@@ -179,6 +238,16 @@ describe('blockchain-anchor resilience', () => {
             eventType: TELEMETRY_TOPICS.BATCHED,
             payload: new Uint8Array([0xff]),
           })
+        )
+      ),
+      'MALFORMED_ENVELOPE',
+    ],
+    [
+      'empty payload',
+      Buffer.from(
+        toBinary(
+          EnvelopeSchema,
+          create(EnvelopeSchema, { eventType: TELEMETRY_TOPICS.BATCHED })
         )
       ),
       'MALFORMED_ENVELOPE',
@@ -390,7 +459,7 @@ function createFakeConsumer(messages: FakeMessage[]): {
 
 /** A fake ApiPromise whose extrinsic submission always fails. */
 function createFailingApi(): ApiPromise {
-  return {
+  const api = {
     isReady: Promise.resolve(),
     query: {
       cps: {
@@ -398,6 +467,16 @@ function createFailingApi(): ApiPromise {
           return { isEmpty: true, isSome: false };
         },
       },
+    },
+    rpc: {
+      chain: {
+        async getFinalizedHead() {
+          return '0xfinalized';
+        },
+      },
+    },
+    async at() {
+      return { query: api.query };
     },
     tx: {
       cps: {
@@ -424,6 +503,7 @@ function createFailingApi(): ApiPromise {
     events: {},
     async disconnect() {},
   } as unknown as ApiPromise;
+  return api;
 }
 
 describe('blockchain-anchor anchor failure handling', () => {
